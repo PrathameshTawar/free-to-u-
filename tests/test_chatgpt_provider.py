@@ -45,6 +45,19 @@ def _ignore_real_codex_install(monkeypatch):
     monkeypatch.setattr(chatgpt, "_candidate_dirs", lambda home: [d for d in real(home) if d.startswith(str(home))])
 
 
+@pytest.fixture(autouse=True)
+def _deterministic_umask():
+    """Keep POSIX trust tests independent of the host shell's umask (e.g. 002 on Ubuntu/Debian)."""
+    if sys.platform == "win32":
+        yield
+        return
+    old = os.umask(0o022)
+    try:
+        yield
+    finally:
+        os.umask(old)
+
+
 @pytest.fixture
 def codex(tmp_path, monkeypatch):
     """A `codex` executable that is the stub, plus its JSONL log. Freefall gives
@@ -210,6 +223,142 @@ def test_codex_others_can_replace_is_refused(tmp_path, what):
     link.parent.mkdir()
     link.symlink_to(good)
     assert chatgpt.trusted_executable(link) == str(link)  # the path found is kept, not its target
+
+
+def _fake_posix_env(monkeypatch, *, uid=1000, gid=1000, name="alice", other_users=(), gr_mem=()):
+    """Fake os.getuid, pwd, and grp so group-trust logic is testable in CI and on Windows."""
+    me = SimpleNamespace(pw_uid=uid, pw_gid=gid, pw_name=name)
+    all_users = [me, *other_users]
+    group = SimpleNamespace(gr_gid=gid, gr_mem=list(gr_mem))
+
+    def getpwuid(u):
+        for entry in all_users:
+            if entry.pw_uid == u:
+                return entry
+        raise KeyError(u)
+
+    def getgrgid(g):
+        if g == gid:
+            return group
+        return SimpleNamespace(gr_gid=g, gr_mem=["alice", "bob"])
+
+    fake_pwd = SimpleNamespace(getpwuid=getpwuid, getpwall=lambda: list(all_users))
+    fake_grp = SimpleNamespace(getgrgid=getgrgid)
+    monkeypatch.setattr(os, "getuid", lambda: uid, raising=False)
+    monkeypatch.setitem(sys.modules, "pwd", fake_pwd)
+    monkeypatch.setitem(sys.modules, "grp", fake_grp)
+    return group
+
+
+def _patch_stat(monkeypatch, mapping: dict[Path, tuple[int, int, int]]):
+    """Override Path.stat for specific paths with (mode, uid, gid) tuples."""
+    real_stat = Path.stat
+
+    def fake_stat(self, *args, **kwargs):
+        resolved = self
+        if resolved in mapping:
+            mode, uid, gid = mapping[resolved]
+            return SimpleNamespace(st_mode=mode, st_uid=uid, st_gid=gid)
+        return real_stat(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "stat", fake_stat)
+
+
+def test_private_group_writable_is_accepted_and_rechecked_live(tmp_path, monkeypatch):
+    exe = make_exe(tmp_path / ".local/bin/codex")
+    group = _fake_posix_env(monkeypatch, uid=1000, gid=1000, name="alice", gr_mem=[])
+    _patch_stat(
+        monkeypatch,
+        {
+            exe.parent: (stat.S_IFDIR | 0o775, 1000, 1000),
+            exe: (stat.S_IFREG | 0o775, 1000, 1000),
+        },
+    )
+    monkeypatch.setattr(os, "access", lambda p, mode: True)
+    assert chatgpt._unsafe_owner_reason(exe.parent) is None
+    assert chatgpt._safe_owner(exe.parent) is True
+    assert chatgpt.trusted_executable(exe) == str(exe)
+
+    # Adding another member later must cause the group to be refused immediately.
+    group.gr_mem.append("bob")
+    reason = chatgpt._unsafe_owner_reason(exe.parent)
+    assert reason is not None
+    assert str(exe.parent) in reason
+    assert "group-writable" in reason
+    assert "chmod g-w" in reason
+    assert chatgpt.trusted_executable(exe) is None
+
+
+def test_shared_primary_gid_is_refused(tmp_path, monkeypatch):
+    folder = tmp_path / ".local/bin"
+    folder.mkdir(parents=True)
+    other = SimpleNamespace(pw_uid=1001, pw_gid=1000, pw_name="bob")
+    _fake_posix_env(monkeypatch, uid=1000, gid=1000, name="alice", other_users=[other], gr_mem=[])
+    _patch_stat(monkeypatch, {folder: (stat.S_IFDIR | 0o775, 1000, 1000)})
+    reason = chatgpt._unsafe_owner_reason(folder)
+    assert reason is not None
+    assert str(folder) in reason
+    assert "group-writable" in reason
+    assert "chmod g-w" in reason
+
+
+def test_world_writable_and_foreign_owner_reasons(tmp_path, monkeypatch):
+    world = tmp_path / "world"
+    foreign = tmp_path / "foreign"
+    world.mkdir()
+    foreign.mkdir()
+    _fake_posix_env(monkeypatch, uid=1000, gid=1000, name="alice")
+    _patch_stat(
+        monkeypatch,
+        {
+            world: (stat.S_IFDIR | 0o777, 1000, 1000),
+            foreign: (stat.S_IFDIR | 0o755, 2000, 2000),
+        },
+    )
+    world_reason = chatgpt._unsafe_owner_reason(world)
+    assert world_reason and str(world) in world_reason and "world-writable" in world_reason
+    foreign_reason = chatgpt._unsafe_owner_reason(foreign)
+    assert foreign_reason and str(foreign) in foreign_reason and "foreign-owned" in foreign_reason
+
+
+def test_symlink_into_group_writable_shared_folder_is_refused(tmp_path, monkeypatch):
+    target = make_exe(tmp_path / "shared/codex.js")
+    link = tmp_path / "bin/codex"
+    link.parent.mkdir()
+    link.write_text("#!/bin/sh\n", encoding="utf-8")
+    _fake_posix_env(monkeypatch, uid=1000, gid=1000, name="alice")
+    # Simulate `link` resolving to `target` without needing symlink privileges on Windows.
+    real_resolve = Path.resolve
+    monkeypatch.setattr(Path, "resolve", lambda self, strict=False: target if self == link else real_resolve(self, strict=strict))
+    _patch_stat(
+        monkeypatch,
+        {
+            link.parent: (stat.S_IFDIR | 0o755, 1000, 1000),
+            target: (stat.S_IFREG | 0o755, 1000, 1000),
+            target.parent: (stat.S_IFDIR | 0o775, 1000, 2000),  # non-private group-writable
+        },
+    )
+    monkeypatch.setattr(os, "access", lambda p, mode: True)
+    assert chatgpt.trusted_executable(link) is None
+    reason = chatgpt.codex_trust_issue(SimpleNamespace(codex_bin=str(link)), env={})
+    assert reason and str(target.parent) in reason and "group-writable" in reason and "chmod g-w" in reason
+
+
+def test_doctor_reports_refusal_reason_for_untrusted_codex_bin(tmp_path, monkeypatch):
+    exe = make_exe(tmp_path / "bin/codex")
+    _fake_posix_env(monkeypatch, uid=1000, gid=1000, name="alice")
+    _patch_stat(
+        monkeypatch,
+        {
+            exe.parent: (stat.S_IFDIR | 0o775, 1000, 2000),
+            exe: (stat.S_IFREG | 0o755, 1000, 1000),
+        },
+    )
+    monkeypatch.setattr(os, "access", lambda p, mode: True)
+    cfg = Config(provider="chatgpt:", codex_bin=str(exe))
+    line, fix = chatgpt_plan_check(cfg, status=unexpected_status)
+    assert str(exe.parent) in line and "group-writable" in line and "chmod g-w" in line
+    assert fix and "chmod g-w" in fix
 
 
 def test_doctor_with_a_hostile_path_runs_nothing(tmp_path, monkeypatch):
