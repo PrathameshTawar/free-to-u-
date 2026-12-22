@@ -42,6 +42,7 @@ import os
 import re
 import subprocess
 from collections import deque
+from collections.abc import Mapping
 from glob import glob
 from pathlib import Path
 from typing import Any, AsyncIterator, Callable, Sequence
@@ -194,38 +195,123 @@ def ownership_issue() -> str | None:
     return None
 
 
-def _safe_owner(path: Path) -> bool:
-    """Owned by root or this user, not writable by others (or by a group that is not wheel/admin)."""
-    if ownership_issue():
+def _is_private_group(gid: int) -> bool:
+    """True when `gid` is this user's own private group right now: it is this
+    user's primary group, no other passwd account uses it as its primary group,
+    and its group entry lists no other member. Checked live (never cached) so a
+    group that later gains a member is refused again."""
+    getuid = getattr(os, "getuid", None)
+    if getuid is None:
         return False
     try:
+        import grp
+        import pwd
+
+        uid = getuid()
+        pw = getattr(pwd, "getpwuid")(uid)
+        if gid != pw.pw_gid:
+            return False
+        if any(entry.pw_gid == gid and entry.pw_uid != uid for entry in getattr(pwd, "getpwall")()):
+            return False
+        gr = getattr(grp, "getgrgid")(gid)
+    except (ImportError, AttributeError, KeyError, OSError):
+        return False
+    return all(member == pw.pw_name for member in gr.gr_mem)
+
+
+def _unsafe_owner_reason(path: Path) -> str | None:
+    """Reason `path` cannot be trusted, or None when it is owned by root or
+    this user and writable only by root, macOS wheel/admin, or this user's own
+    private group."""
+    getuid = getattr(os, "getuid", None)
+    if getuid is None:
+        return ownership_issue()
+    try:
         st = path.stat()
-    except OSError:
-        return False
-    if st.st_uid not in (0, os.getuid()) or st.st_mode & 0o002:
-        return False
-    return not (st.st_mode & 0o020) or st.st_gid in _TRUSTED_GIDS
+    except OSError as exc:
+        return f"cannot inspect {path}: {exc.strerror or exc}"
+    uid = getuid()
+    if st.st_uid not in (0, uid):
+        return f"{path} is foreign-owned (uid {st.st_uid}, expected root or uid {uid})"
+    if st.st_mode & 0o002:
+        return f"{path} is world-writable; run `chmod o-w {path}`"
+    if (st.st_mode & 0o020) and st.st_gid not in _TRUSTED_GIDS and not _is_private_group(st.st_gid):
+        return f"{path} is group-writable by gid {st.st_gid}; run `chmod g-w {path}`"
+    return None
+
+
+def _safe_owner(path: Path) -> bool:
+    """Owned by root or this user, not writable by others (or by a group that
+    is not wheel/admin or this user's own private group)."""
+    return _unsafe_owner_reason(path) is None
+
+
+def _check_executable(path: str | Path) -> tuple[str | None, str | None]:
+    """(trusted path, None) or (None, refusal reason when the file exists)."""
+    p = Path(path)
+    if not p.is_absolute():
+        return None, None
+    try:
+        real = p.resolve(strict=True)
+    except (OSError, RuntimeError):
+        return None, None
+    if not real.is_file() or not os.access(real, os.X_OK):
+        return None, None
+    seen: set[Path] = set()
+    for target in (p.parent, real, real.parent):
+        if target in seen:
+            continue
+        seen.add(target)
+        reason = _unsafe_owner_reason(target)
+        if reason:
+            return None, reason
+    return str(p), None
 
 
 def trusted_executable(path: str | Path) -> str | None:
     """`path` itself (absolute, unresolved) when it is an executable file that
     nobody but root, admins or this user can replace: the file, its folder,
     and the file and folder a symlink points to. Else None."""
-    p = Path(path)
-    if not p.is_absolute():
-        return None
-    try:
-        real = p.resolve(strict=True)
-    except (OSError, RuntimeError):
-        return None
-    if not real.is_file() or not os.access(real, os.X_OK):
-        return None
-    if all(_safe_owner(x) for x in {p.parent, real, real.parent}):
-        return str(p)
-    return None
+    found, _ = _check_executable(path)
+    return found
 
 
-def _path_dirs(env: dict[str, str]) -> list[str]:
+def codex_trust_issue(
+    config: Any = None, env: Mapping[str, str] | None = None, home: Path | None = None
+) -> str | None:
+    """Why a Codex candidate was refused, or None when none was found (or trust
+    checks are unavailable on this platform)."""
+    if ownership_issue():
+        return None
+    env_map: Mapping[str, str] = os.environ if env is None else env
+    explicit = (getattr(config, "codex_bin", "") or env_map.get("FREEFALL_CODEX_BIN") or "").strip()
+    if explicit:
+        p = os.path.expanduser(explicit)
+        if not os.path.isabs(p):
+            return f"codex_bin {explicit!r} must be an absolute path"
+        _, reason = _check_executable(p)
+        return reason
+    seen: set[str] = set()
+    first_reason: str | None = None
+    for folder in [*_candidate_dirs(home or Path.home()), *_path_dirs(env_map)]:
+        if folder in seen:
+            continue
+        seen.add(folder)
+        candidate = os.path.join(folder, "codex")
+        folder_reason = _unsafe_owner_reason(Path(folder))
+        if folder_reason:
+            if first_reason is None and os.path.exists(candidate):
+                first_reason = folder_reason
+            continue
+        found, reason = _check_executable(candidate)
+        if found:
+            return None
+        if reason and first_reason is None:
+            first_reason = reason
+    return first_reason
+
+
+def _path_dirs(env: Mapping[str, str]) -> list[str]:
     """PATH folders that may be searched: absolute only, never empty, relative or the current folder."""
     try:
         cwd = os.path.realpath(os.getcwd())
@@ -239,7 +325,7 @@ def _path_dirs(env: dict[str, str]) -> list[str]:
     return out
 
 
-def find_codex(config: Any = None, env: dict[str, str] | None = None, home: Path | None = None) -> str | None:
+def find_codex(config: Any = None, env: Mapping[str, str] | None = None, home: Path | None = None) -> str | None:
     """Absolute path to the user's Codex CLI, or None. Looks only; never installs.
 
     An explicit `codex_bin` / FREEFALL_CODEX_BIN must be an absolute path to
@@ -250,13 +336,13 @@ def find_codex(config: Any = None, env: dict[str, str] | None = None, home: Path
     Codex command they run."""
     if ownership_issue():
         return None
-    env = os.environ if env is None else env
-    explicit = (getattr(config, "codex_bin", "") or env.get("FREEFALL_CODEX_BIN") or "").strip()
+    env_map: Mapping[str, str] = os.environ if env is None else env
+    explicit = (getattr(config, "codex_bin", "") or env_map.get("FREEFALL_CODEX_BIN") or "").strip()
     if explicit:
         p = os.path.expanduser(explicit)
         return trusted_executable(p) if os.path.isabs(p) else None
     seen: set[str] = set()
-    for folder in [*_candidate_dirs(home or Path.home()), *_path_dirs(env)]:
+    for folder in [*_candidate_dirs(home or Path.home()), *_path_dirs(env_map)]:
         if folder in seen or not _safe_owner(Path(folder)):
             continue
         seen.add(folder)
@@ -291,12 +377,12 @@ _ENV_KEEP = {
 }
 
 
-def child_env(codex: str, env: dict[str, str] | None = None, home: Path | None = None) -> dict[str, str]:
+def child_env(codex: str, env: Mapping[str, str] | None = None, home: Path | None = None) -> dict[str, str]:
     """A trimmed environment for Codex. PATH holds only trusted folders: where
     `codex` was found, where it really lives (an npm install runs
     `#!/usr/bin/env node`), the usual install folders and the system ones."""
-    env = os.environ if env is None else env
-    out = {k: v for k, v in env.items() if k in _ENV_KEEP or k.startswith("LC_")}
+    env_map: Mapping[str, str] = os.environ if env is None else env
+    out = {k: v for k, v in env_map.items() if k in _ENV_KEEP or k.startswith("LC_")}
     folders = [
         os.path.dirname(codex),
         os.path.dirname(os.path.realpath(codex)),
@@ -755,6 +841,7 @@ class ChatGPTProvider:
         argv: list[str] | None = None,
         transport_factory: Callable[[list[str], str | None], Transport] | None = None,
         turn_timeout_s: float = 90.0,
+        trust_issue: str | None = None,
     ):
         self.model = "" if model in ("", "default") else model
         self.name = f"chatgpt:{self.model or 'default'}"
@@ -764,12 +851,13 @@ class ChatGPTProvider:
         self._argv = argv
         self._factory = transport_factory
         self.turn_timeout_s = turn_timeout_s
+        self._trust_issue = trust_issue
         self.timing = StreamTiming()
 
     def _launch(self) -> list[str]:
         if self._argv is None:
             if not self.codex_bin:
-                raise ProviderError(ownership_issue() or INSTALL_HINT)
+                raise ProviderError(ownership_issue() or self._trust_issue or INSTALL_HINT)
             self._argv = launch_argv(self.codex_bin)
         return self._argv
 
@@ -954,9 +1042,11 @@ class ChatGPTProvider:
 
 def create(model: str, config: Any) -> ChatGPTProvider:
     data_dir = Path(getattr(config, "data_dir", "") or Path.home() / ".freefall").expanduser()
+    codex_bin = find_codex(config)
     return ChatGPTProvider(
         model,
-        codex_bin=find_codex(config),
+        codex_bin=codex_bin,
         workdir=str(data_dir / "chatgpt-workdir"),
         effort=getattr(config, "codex_effort", "low"),
+        trust_issue=None if codex_bin else codex_trust_issue(config),
     )
