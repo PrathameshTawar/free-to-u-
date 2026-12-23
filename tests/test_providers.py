@@ -4,6 +4,7 @@ import json
 import httpx
 import pytest
 
+from freefall import config
 from freefall.config import Config, load_config, split_spec
 from freefall.decide import get_decider
 from freefall.providers import _http, get_provider
@@ -226,8 +227,6 @@ def test_ollama_gateway_uses_a_separate_key_env(mock, monkeypatch, tmp_path):
 
 
 def test_working_directory_config_cannot_reroute_keys_or_weaken_checks(monkeypatch, tmp_path, capsys):
-    import freefall.config as config
-
     user = tmp_path / "user.toml"
     user.write_text('[base_urls]\nollama = "http://localhost:9999/v1"\n', encoding="utf-8")
     monkeypatch.setattr(config, "CONFIG_PATHS", [user, config.CWD_CONFIG])
@@ -256,8 +255,6 @@ def test_working_folder_config_cannot_pick_where_voice_or_screen_go(tmp_path, mo
     # A cloned repo's freefall.toml could otherwise send terminal-run voice
     # to DeepSeek (or the screen to another planner) while the user picked
     # someone else.
-    import freefall.config as config
-
     monkeypatch.setattr(config, "CONFIG_PATHS", [config.CWD_CONFIG])
     monkeypatch.chdir(tmp_path)
     for var in ("FREEFALL_PROVIDER", "FREEFALL_STT"):
@@ -293,8 +290,6 @@ def test_working_folder_config_cannot_pick_where_voice_or_screen_go(tmp_path, mo
     ],
 )
 def test_working_folder_config_cannot_pick_where_frames_voice_or_logs_go(tmp_path, monkeypatch, capsys, key, value):
-    import freefall.config as config
-
     monkeypatch.setattr(config, "CONFIG_PATHS", [config.CWD_CONFIG])
     monkeypatch.chdir(tmp_path)
     monkeypatch.delenv(f"FREEFALL_{key.upper()}", raising=False)
@@ -316,8 +311,6 @@ def test_working_folder_config_cannot_pick_where_frames_voice_or_logs_go(tmp_pat
     ],
 )
 def test_working_folder_config_only_adds_capture_exclusions(tmp_path, monkeypatch, cwd_list, expected):
-    import freefall.config as config
-
     user = tmp_path / "user.toml"
     user.write_text('exclude_bundle_ids = ["com.1password.app", "com.bank.app"]\n', encoding="utf-8")
     monkeypatch.setattr(config, "CONFIG_PATHS", [user, config.CWD_CONFIG])
