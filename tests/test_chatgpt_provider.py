@@ -329,7 +329,11 @@ def test_symlink_into_group_writable_shared_folder_is_refused(tmp_path, monkeypa
     _fake_posix_env(monkeypatch, uid=1000, gid=1000, name="alice")
     # Simulate `link` resolving to `target` without needing symlink privileges on Windows.
     real_resolve = Path.resolve
-    monkeypatch.setattr(Path, "resolve", lambda self, strict=False: target if self == link else real_resolve(self, strict=strict))
+
+    def fake_resolve(self, strict=False):
+        return target if self == link else real_resolve(self, strict=strict)
+
+    monkeypatch.setattr(Path, "resolve", fake_resolve)
     _patch_stat(
         monkeypatch,
         {
