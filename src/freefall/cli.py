@@ -1872,6 +1872,7 @@ def cmd_serve(args):
         raise
     except KeyboardInterrupt:
         return 0
+    return 0
 
 
 def cmd_speech_model(args):
