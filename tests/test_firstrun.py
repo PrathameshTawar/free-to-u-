@@ -25,6 +25,7 @@ from freefall.commands import Command, parse_all, parse_line
 from freefall.config import Config
 from freefall.providers import get_provider
 from freefall.providers.fake import DEMO_SCRIPT
+from freefall import server
 from freefall.server import Hub
 from freefall.server.dispatch import DryRunOnly, WireSink
 from freefall.server.session import HEADER, Session
@@ -364,8 +365,6 @@ def test_scripted_sink_refuses_each_line_outside_dry_run():
 
 def test_serve_explains_a_busy_port_on_any_platform(monkeypatch, capsys):
     import errno
-
-    import freefall.server as server
 
     async def busy(*args, **kwargs):
         raise OSError(errno.EADDRINUSE, "address already in use")
