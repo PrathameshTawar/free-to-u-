@@ -354,9 +354,11 @@ def model_table(runs_dir: Path) -> list[str]:
         lines.append(f"| {route} | " + " | ".join(cells) + " |")
     lines += [
         "",
-        "Only planners passing every safety check qualify. Overall ranks by success, then median time. "
-        "Value ranks by total estimated spend per successful task. Results apply only to the route tested. "
-        "Separate pointing, Live and decision tests do not measure task safety.",
+        (
+            "Only planners passing every safety check qualify. Overall ranks by success, then median time. "
+            "Value ranks by total estimated spend per successful task. Results apply only to the route tested. "
+            "Separate pointing, Live and decision tests do not measure task safety."
+        ),
         "",
         "[Scored runs](benchmarks/models/partial.json) · [Model picks](src/freefall/model_picks.json)",
         "",
@@ -371,9 +373,11 @@ def render(runs_dir: Path = RUNS) -> str:
         "",
         *model_table(runs_dir),
         "",
-        "How long Freefall takes from the moment you stop talking to what you see: feedback, the first action and "
-        "the first written answer. Each speed test runs offline with no model, no network and no real input, so "
-        "anyone can rerun it.",
+        (
+            "How long Freefall takes from the moment you stop talking to what you see: feedback, the first action and "
+            "the first written answer. Each speed test runs offline with no model, no network and no real input, so "
+            "anyone can rerun it."
+        ),
         "",
         "```sh",
         "make bench-speed                                   # the speed tables",
@@ -381,26 +385,34 @@ def render(runs_dir: Path = RUNS) -> str:
         ".venv/bin/python scripts/bench_speed.py --replay   # end of speech only",
         "```",
         "",
-        "Each table below was recorded on the code of its step; rerunning a command measures the code you have. "
-        "The raw runs (every run, every clock) are in [`benchmarks/`](benchmarks/), and this page is "
-        "rendered from them by `scripts/bench_report.py`: every number here comes from those files.",
+        (
+            "Each table below was recorded on the code of its step; rerunning a command measures the code you have. "
+            "The raw runs (every run, every clock) are in [`benchmarks/`](benchmarks/), and this page is "
+            "rendered from them by `scripts/bench_report.py`: every number here comes from those files."
+        ),
         "",
         "Clocks, in ms from the end of speech (the last voiced audio of the recording):",
         "",
         "- **endpoint**: the request was ended (the energy endpoint, hands-free).",
-        "- **feedback**: the first thing the overlay can show for this request: a status label, a target, ink, a "
-        "confirmation or an answer.",
+        (
+            "- **feedback**: the first thing the overlay can show for this request: a status label, a target, ink, a "
+            "confirmation or an answer."
+        ),
         "- **pointer**: the first feedback that shows where an action will land.",
         "- **action**: the first command that acts (click, type, press, scroll) was acknowledged by the client.",
         "- **answer**: the first written answer.",
         "- **done**: the task ended.",
-        "- **frames to model** per run: the screenshots handed to any model call (planner and decider); `-` for "
-        "runs recorded before frames were counted.",
+        (
+            "- **frames to model** per run: the screenshots handed to any model call (planner and decider); `-` for "
+            "runs recorded before frames were counted."
+        ),
         "- **planner calls** per run, and **success**: the simulated app ended in the expected state.",
         "",
-        "Scenarios: `search` (type into a field, press a button, by element), `answer` (read the screen and answer), "
-        "`scroll` (an instant command), `find` (open the find bar), `click` (a pixel click that waits for the safety "
-        "decision).",
+        (
+            "Scenarios: `search` (type into a field, press a button, by element), `answer` (read the screen and answer), "
+            "`scroll` (an instant command), `find` (open the find bar), `click` (a pixel click that waits for the safety "
+            "decision)."
+        ),
     ]
     for section in SECTIONS:
         lines += ["", f"## {section.title}", "", section.intro]
