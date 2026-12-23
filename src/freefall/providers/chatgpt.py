@@ -208,12 +208,12 @@ def _is_private_group(gid: int) -> bool:
         import pwd
 
         uid = getuid()
-        pw = pwd.getpwuid(uid)
+        pw = pwd.getpwuid(uid)  # type: ignore[attr-defined]
         if gid != pw.pw_gid:
             return False
-        if any(entry.pw_gid == gid and entry.pw_uid != uid for entry in pwd.getpwall()):
+        if any(entry.pw_gid == gid and entry.pw_uid != uid for entry in pwd.getpwall()):  # type: ignore[attr-defined]
             return False
-        gr = grp.getgrgid(gid)
+        gr = grp.getgrgid(gid)  # type: ignore[attr-defined]
     except (ImportError, AttributeError, KeyError, OSError):
         return False
     return all(member == pw.pw_name for member in gr.gr_mem)
@@ -276,9 +276,7 @@ def trusted_executable(path: str | Path) -> str | None:
     return found
 
 
-def codex_trust_issue(
-    config: Any = None, env: Mapping[str, str] | None = None, home: Path | None = None
-) -> str | None:
+def codex_trust_issue(config: Any = None, env: Mapping[str, str] | None = None, home: Path | None = None) -> str | None:
     """Why a Codex candidate was refused, or None when none was found (or trust
     checks are unavailable on this platform)."""
     if ownership_issue():
