@@ -13,7 +13,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
 
-from freefall import catalog
+from freefall import catalog, config
 from freefall.cli import main
 from freefall.config import Config, load_config
 from freefall.providers import get_provider
@@ -516,8 +516,6 @@ def test_ollama_thinking_off_wins_over_reasoning_effort():
 
 
 def test_a_cloned_repo_config_cannot_set_reasoning_effort(tmp_path, monkeypatch, capsys):
-    import freefall.config as config
-
     repo = tmp_path / "repo"
     repo.mkdir()
     monkeypatch.setattr(config, "CONFIG_PATHS", [tmp_path / "none.toml", config.CWD_CONFIG])
