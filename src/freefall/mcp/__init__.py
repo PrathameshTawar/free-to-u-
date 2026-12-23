@@ -72,7 +72,7 @@ class Bridge:
                 return None
             async with asyncio.timeout(5):
                 reader, writer = await asyncio.open_connection("127.0.0.1", port, limit=16 << 20)
-        except (OSError, ValueError, KeyError, TypeError, TimeoutError):
+        except (OSError, ValueError, KeyError, TypeError):
             return None
         return reader, writer, token
 
