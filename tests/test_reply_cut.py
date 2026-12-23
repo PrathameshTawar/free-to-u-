@@ -9,10 +9,7 @@ import pytest
 from freefall.providers import get_provider
 from freefall.providers.fake import FakeProvider
 from test_brain import _clicks, _live
-import test_providers
-from test_providers import cfg_with, collect, sse
-
-mock = test_providers.mock  # the fixture that answers HTTP requests in memory
+from test_providers import cfg_with, collect, mock, sse  # noqa: F401  (fixture)
 
 
 class CutProvider(FakeProvider):
