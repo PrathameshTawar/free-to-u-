@@ -1027,6 +1027,7 @@ async def _run_async(args, cfg: Config) -> int:
 
         loop = asyncio.get_running_loop()
         on_user_input = watch_user_input(brain, executor, loop)
+
         def on_kill() -> None:
             loop.call_soon_threadsafe(out, "KILL SWITCH: Esc x2, stopping")
 
