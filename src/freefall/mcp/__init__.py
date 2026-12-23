@@ -34,9 +34,10 @@ class LocalHTTP(FastMCP):
                 if scope["type"] == "http":
                     values = [v for k, v in scope["headers"] if k.lower() == b"authorization"]
                     if len(values) != 1 or not hmac.compare_digest(values[0], expected):
-                        return await Response(status_code=401, headers={"WWW-Authenticate": "Bearer"})(
+                        await Response(status_code=401, headers={"WWW-Authenticate": "Bearer"})(
                             scope, receive, send
                         )
+                        return
                 await next_app(scope, receive, send)
 
             return handle
@@ -208,7 +209,8 @@ def build(bridge=None, host="127.0.0.1", port=8766, *, http=False):
 
 def run(http):
     if not http:
-        return build().run()
+        build().run()
+        return
     host, port = http.rsplit(":", 1)
     if host != "127.0.0.1":
         raise ValueError("MCP HTTP requires 127.0.0.1")
