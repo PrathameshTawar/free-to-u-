@@ -318,6 +318,7 @@ def swift_source() -> str:
         if (ROOT / rel).is_file():
             return (ROOT / rel).read_text(encoding="utf-8")
     pytest.skip("Swift client not in this checkout")
+    return ""
 
 
 def swift_event_names(src: str) -> dict[str, set[str]]:
