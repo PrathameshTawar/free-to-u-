@@ -412,6 +412,7 @@ def client_to_session(at, frame):
 
 
 class SessionBrain(Brain):
+    executor: WireSink
     recording: Recording | None = None
     _recoveries = 0
     stops_on_refused_line = False  # _dispatch below stops or recovers on each line
@@ -670,6 +671,7 @@ class SessionBrain(Brain):
         with self.acting():
             try:
                 for i, cmd in enumerate(commands, 1):
+                    assert isinstance(cmd, Command)
                     if self.elements:
                         # The gate names what a pixel click lands on from this
                         # table (`_plan`, then the name and dialog floors). A
