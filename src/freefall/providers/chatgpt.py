@@ -208,12 +208,12 @@ def _is_private_group(gid: int) -> bool:
         import pwd
 
         uid = getuid()
-        pw = getattr(pwd, "getpwuid")(uid)
+        pw = pwd.getpwuid(uid)
         if gid != pw.pw_gid:
             return False
-        if any(entry.pw_gid == gid and entry.pw_uid != uid for entry in getattr(pwd, "getpwall")()):
+        if any(entry.pw_gid == gid and entry.pw_uid != uid for entry in pwd.getpwall()):
             return False
-        gr = getattr(grp, "getgrgid")(gid)
+        gr = grp.getgrgid(gid)
     except (ImportError, AttributeError, KeyError, OSError):
         return False
     return all(member == pw.pw_name for member in gr.gr_mem)
