@@ -34,9 +34,7 @@ class LocalHTTP(FastMCP):
                 if scope["type"] == "http":
                     values = [v for k, v in scope["headers"] if k.lower() == b"authorization"]
                     if len(values) != 1 or not hmac.compare_digest(values[0], expected):
-                        await Response(status_code=401, headers={"WWW-Authenticate": "Bearer"})(
-                            scope, receive, send
-                        )
+                        await Response(status_code=401, headers={"WWW-Authenticate": "Bearer"})(scope, receive, send)
                         return
                 await next_app(scope, receive, send)
 
