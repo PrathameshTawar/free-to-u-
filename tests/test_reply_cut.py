@@ -89,7 +89,7 @@ def test_a_finished_reply_still_runs_its_unterminated_last_line():
     ],
 )
 @pytest.mark.parametrize("at_limit", [True, False])
-def test_adapters_say_when_the_reply_stopped_at_the_limit(mock, monkeypatch, spec, env, events, at_limit):
+def test_adapters_say_when_the_reply_stopped_at_the_limit(mock, monkeypatch, spec, env, events, at_limit):  # noqa: F811
     limit = {"anthropic": "max_tokens", "openrouter": "length", "gemini": "MAX_TOKENS"}[spec.split(":")[0]]
     normal = {"anthropic": "end_turn", "openrouter": "stop", "gemini": "STOP"}[spec.split(":")[0]]
     stop = limit if at_limit else normal
