@@ -7,6 +7,9 @@ import sys
 
 import pytest
 
+from freefall import app_notes as app_notes_mod
+from freefall import cli as cli_module
+from freefall import config as config_mod
 from freefall.app_notes import MAX_APPS, MAX_CHARS, MAX_LINES, AppNotes, AppNotesError, app_key
 from freefall.brain.prompt import build_context
 from freefall.cli import main
@@ -291,8 +294,6 @@ def test_cli_confirmations_name_the_stored_app(cli):
 
 
 def test_cli_json_for_the_app(cli):
-    import json
-
     code, out, _ = cli("--json", "add", "courrier", MAIL_NOTE)
     got = json.loads(out)
     assert code == 0 and got["ok"] and got["app"] == "courrier" and got["apps"] == {"courrier": [MAIL_NOTE]}
@@ -308,7 +309,7 @@ def test_cli_json_for_the_app(cli):
 
 
 def test_a_working_folder_config_cannot_turn_notes_back_on(tmp_path, monkeypatch, capsys):
-    import freefall.config as config
+    config = config_mod
 
     user = tmp_path / "user.toml"
     user.write_text("app_notes = false\n", encoding="utf-8")
@@ -405,8 +406,6 @@ def test_cli_json_says_plainly_when_the_config_is_broken(tmp_path, capsys):
 
 
 def test_cli_hints_when_macos_shows_the_app_under_another_name(cli, monkeypatch):
-    import freefall.cli as cli_module
-
     monkeypatch.setattr(cli_module, "_running_apps", lambda: [("Mail.app", "Courrier"), ("Safari.app", "Safari")])
     code, out, err = cli("add", "Mail", MAIL_NOTE)
     assert code == 0 and out == "Mail: 1 of 5 notes\n"
@@ -452,7 +451,7 @@ class FakeMsvcrt:
 
 
 def test_parallel_writers_on_windows_wait_for_the_lock(tmp_path, monkeypatch):
-    import freefall.app_notes as module
+    module = app_notes_mod
     from concurrent.futures import ThreadPoolExecutor
 
     fake = FakeMsvcrt()
@@ -473,7 +472,7 @@ def test_parallel_writers_on_windows_wait_for_the_lock(tmp_path, monkeypatch):
 
 
 def test_a_windows_lock_held_too_long_is_a_plain_error(tmp_path, monkeypatch):
-    import freefall.app_notes as module
+    module = app_notes_mod
 
     fake = FakeMsvcrt()
     fake.owner = -1  # another program holds it and never lets go
@@ -492,7 +491,7 @@ def _sharing_error(code):
 
 @pytest.mark.parametrize("code", [5, 32])
 def test_a_notes_file_another_program_has_open_is_replaced_after_a_retry(tmp_path, monkeypatch, code):
-    import freefall.app_notes as module
+    module = app_notes_mod
 
     real, failures = module.os.replace, [_sharing_error(code), _sharing_error(code)]
 
@@ -509,7 +508,7 @@ def test_a_notes_file_another_program_has_open_is_replaced_after_a_retry(tmp_pat
 
 
 def test_other_permission_errors_are_not_retried(tmp_path, monkeypatch):
-    import freefall.app_notes as module
+    module = app_notes_mod
 
     calls = []
 
