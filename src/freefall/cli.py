@@ -12,9 +12,8 @@ import socket
 import sys
 import textwrap
 import time
-from contextlib import aclosing
 from pathlib import Path
-from typing import TextIO
+from typing import Any, TextIO
 
 from . import __version__, app_status
 from .config import Config, ConfigError, load_config, split_spec
@@ -1028,10 +1027,13 @@ async def _run_async(args, cfg: Config) -> int:
 
         loop = asyncio.get_running_loop()
         on_user_input = watch_user_input(brain, executor, loop)
+        def on_kill() -> None:
+            loop.call_soon_threadsafe(out, "KILL SWITCH: Esc x2, stopping")
+
         monitor = UserInputMonitor(
             killswitch,
             on_user_input=on_user_input if live else None,
-            on_kill=lambda: loop.call_soon_threadsafe(out, "KILL SWITCH: Esc x2, stopping"),
+            on_kill=on_kill,
         ).start()
         brain.user_idle = monitor.idle_for
         if monitor.error:
@@ -1199,8 +1201,12 @@ async def _voice_start(args, cfg: Config, decider, brain, out):
 
     async def run_pipe() -> None:
         try:
-            async with aclosing(source):
+            try:
                 await pipe.run(source if args.voice_file else mic_with_feedback())
+            finally:
+                aclose = getattr(source, "aclose", None)
+                if aclose is not None:
+                    await aclose()
         except asyncio.CancelledError:
             first.cancel()
             raise
@@ -1348,7 +1354,7 @@ def cmd_replay(args) -> int:
                 if line.strip():
                     emit(f"           | {line}")
         elif kind == "timing":
-            fields = {k: ev.get(k) for k in ActionTiming.__dataclass_fields__}
+            fields: dict[str, Any] = {k: ev.get(k) for k in ActionTiming.__dataclass_fields__}
             timings.append(ActionTiming(**fields))
         elif kind == "run_done":
             emit(f"[{ev['t']:7.3f}] {ev['status']}: {ev.get('summary', '')}")
@@ -1681,7 +1687,7 @@ def _notes_json(args, cfg, store) -> int:
     which Swift decodes): the output survives any locale's stdout encoding."""
     from .app_notes import AppNotesError
 
-    out = {"ok": True, "error": None, "app": None, "apps": {}, "enabled": bool(cfg.app_notes)}
+    out: dict[str, Any] = {"ok": True, "error": None, "app": None, "apps": {}, "enabled": bool(cfg.app_notes)}
     try:
         match args.notes_cmd or "list":
             case "add":
