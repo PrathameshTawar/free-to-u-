@@ -21,6 +21,7 @@ from pathlib import Path
 import httpx
 import pytest
 
+from freefall import cli
 from freefall.audio import write_wav
 from freefall.audio.local_speech import LocalSpeechError
 from freefall.audio.stt import (
@@ -435,8 +436,6 @@ def test_doctor_says_whether_the_local_server_answers(offline, whisper):
 
 
 def test_doctor_prints_the_voice_line(offline, whisper, capsys, monkeypatch):
-    import freefall.cli as cli
-
     monkeypatch.setattr(cli, "_perm_checks", lambda: [])
     monkeypatch.setattr(cli, "app_selection", lambda: (None, None))
     monkeypatch.setattr(cli, "_port_open", lambda *a: False)
