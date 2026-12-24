@@ -54,6 +54,7 @@ import subprocess
 import sys
 import time
 import uuid
+from contextlib import suppress
 from dataclasses import dataclass
 from io import BytesIO
 from pathlib import Path
@@ -614,12 +615,10 @@ async def _run_all(args) -> dict:
     runs_dir = scratch / f"speed-{args.label}"
     shutil.rmtree(runs_dir, ignore_errors=True)
     scratch.mkdir(parents=True, exist_ok=True)
-    try:
+    with suppress(ImportError, AttributeError):
         from freefall.server import dispatch
 
         dispatch.SCRIPTED_VENDORS.clear()  # this process drives only the simulated fixture
-    except (ImportError, AttributeError):
-        pass
     rng = random.Random(args.seed)
     stt_holder: dict = {}
     session_mod.make_stt = lambda spec, cfg: stt_holder["stt"]  # the stand-in, for this process only

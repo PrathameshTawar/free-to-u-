@@ -140,3 +140,62 @@ def is_stop(text: str) -> bool:
     # "stop, stop" / "arrête arrête"
     parts = s.split()
     return len(parts) in (2, 3) and len(set(parts)) == 1 and parts[0] in _STOP_WORDS
+
+
+_CONFIRM_YES = {
+    _norm(w)
+    for w in (
+        "yes",
+        "yeah",
+        "yep",
+        "yup",
+        "confirm",
+        "approve",
+        "approved",
+        "go ahead",
+        "do it",
+        "proceed",
+        "ok",
+        "okay",
+        "oui",
+        "si",
+        "sí",
+        "ja",
+        "نعم",
+    )
+}
+_CONFIRM_NO = {
+    _norm(w)
+    for w in (
+        "no",
+        "nope",
+        "nah",
+        "deny",
+        "reject",
+        "decline",
+        "don't",
+        "do not",
+        "non",
+        "nein",
+        "لا",
+    )
+}
+
+
+def confirm_answer(text: str) -> bool | None:
+    """Whole-utterance voice reply to a pending confirmation countdown (#148).
+
+    Returns True for yes/approve, False for no/deny/stop, and None otherwise.
+    """
+    cleaned = clean_transcript(text)
+    if not cleaned:
+        return None
+    s = _norm(cleaned)
+    if s in _CONFIRM_YES:
+        return True
+    s_trimmed = _TRAIL.sub("", _LEAD.sub("", s)).strip()
+    if s_trimmed in _CONFIRM_YES:
+        return True
+    if s in _CONFIRM_NO or s_trimmed in _CONFIRM_NO or is_stop(cleaned):
+        return False
+    return None

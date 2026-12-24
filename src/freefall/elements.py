@@ -16,6 +16,7 @@ screenshot does not show reaches a model through the table.
 from __future__ import annotations
 
 import asyncio
+import re
 import time
 import unicodedata
 from collections.abc import Iterator
@@ -25,6 +26,7 @@ from typing import Any
 from .commands import element_name, element_role, quote
 
 MAX_ELEMENTS = 150  # what the prompt may carry; the client sends at most this many
+PROMPT_ELEMENTS = 60  # max elements included in a single planner turn after ranking
 MAX_WIRE_ELEMENTS = 300  # a table longer than this is refused outright
 MAX_TEXT = 200
 PROMPT_VALUE_CHARS = 60
@@ -84,6 +86,54 @@ def _int(v: Any) -> int | None:
     return v if type(v) is int and -(2**31) <= v < 2**31 else None
 
 
+_STOPWORDS = frozenset(
+    {"the", "a", "an", "to", "in", "on", "of", "for", "and", "or", "is", "it", "my", "this", "that", "with", "at", "by", "from"}
+)
+_WORD_RE = re.compile(r"[a-z0-9]+")
+
+
+def _query_tokens(query: str) -> list[str]:
+    return [t for t in _WORD_RE.findall(query.lower()) if t not in _STOPWORDS]
+
+
+def rank_elements(elements: dict[int, dict], query: str) -> list[tuple[int, dict]]:
+    """Order elements by relevance to `query`, keeping top-layer controls first.
+
+    Ties preserve the original client order (actionable and enabled first).
+    """
+    tokens = _query_tokens(query)
+    if not tokens:
+        return list(elements.items())
+
+    scored: list[tuple[int, int, int, dict]] = []
+    for idx, (n, el) in enumerate(elements.items()):
+        score = 0
+        if el.get("layer"):
+            score += 100
+        if el.get("role") in ACTIONABLE and el.get("enabled") is not False:
+            score += 5
+        primary = " ".join(
+            str(el.get(k) or "") for k in ("title", "label", "placeholder", "value", "id")
+        ).lower()
+        secondary = " ".join(
+            [element_role(el), str(el.get("help") or ""), str(el.get("ancestor") or ""), str(el.get("dialog") or "")]
+        ).lower()
+        primary_words = set(_WORD_RE.findall(primary))
+        secondary_words = set(_WORD_RE.findall(secondary))
+        for tok in tokens:
+            if tok in primary_words:
+                score += 30
+            elif tok in primary:
+                score += 20
+            elif tok in secondary_words:
+                score += 15
+            elif tok in secondary:
+                score += 10
+        scored.append((-score, idx, n, el))
+    scored.sort()
+    return [(n, el) for _, _, n, el in scored]
+
+
 @dataclass
 class ElementTable:
     table: str  # the client's id for this table; element commands carry it back
@@ -103,14 +153,17 @@ class ElementTable:
     def fits(self, width: int, height: int) -> bool:
         return (self.width, self.height) == (width, height)
 
-    def lines(self, space: str = "pixels", limit: int = MAX_ELEMENTS) -> list[str]:
+    def lines(self, space: str = "pixels", limit: int = MAX_ELEMENTS, query: str | None = None) -> list[str]:
         """Compact prompt lines: `#2 button "Search" @734,144`.
 
         The point is the element's centre in the coordinate space the model
         writes (pixels or the 0-1000 grid), so it can match ids to the image.
+        When `query` is given, elements are ranked by relevance before trimming
+        to `limit`.
         """
+        items = rank_elements(self.elements, query) if query else list(self.elements.items())
         out = []
-        for n, el in list(self.elements.items())[:limit]:
+        for n, el in items[:limit]:
             cx, cy = el["x"] + el["w"] // 2, el["y"] + el["h"] // 2
             if space == "norm1000":
                 cx, cy = round(cx * 1000 / max(1, self.width)), round(cy * 1000 / max(1, self.height))

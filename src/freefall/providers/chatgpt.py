@@ -43,6 +43,7 @@ import re
 import subprocess
 from collections import deque
 from collections.abc import Mapping
+from contextlib import suppress
 from glob import glob
 from pathlib import Path
 from typing import Any, AsyncIterator, Callable, Sequence
@@ -549,10 +550,8 @@ _LIVE_PIDS: set[int] = set()
 @atexit.register
 def _kill_leftovers() -> None:
     for pid in list(_LIVE_PIDS):
-        try:
+        with suppress(OSError):
             os.kill(pid, 15)
-        except OSError:
-            pass
 
 
 class ProcessTransport(Transport):
@@ -625,11 +624,9 @@ class ProcessTransport(Transport):
                 async with asyncio.timeout(2):
                     await p.wait()
             except (TimeoutError, ProcessLookupError, OSError):
-                try:
+                with suppress(ProcessLookupError):
                     p.kill()
                     await p.wait()
-                except ProcessLookupError:
-                    pass
         _LIVE_PIDS.discard(p.pid)
         if self._err_task:
             self._err_task.cancel()
@@ -666,20 +663,19 @@ class CodexClient:
 
     async def _read_loop(self) -> None:
         try:
-            while (msg := await self.t.recv()) is not None:
-                if "method" in msg:
-                    tid = (msg.get("params") or {}).get("threadId") if isinstance(msg.get("params"), dict) else None
-                    q = self._threads.get(tid) if tid else None
-                    if q is not None:
-                        q.put_nowait(msg)
-                    elif "id" in msg:  # a server request for no thread we run: refuse it
-                        await self._refuse(msg)
-                elif "id" in msg:
-                    fut = self._pending.pop(msg["id"], None)
-                    if fut and not fut.done():
-                        fut.set_result(msg)
-        except ProviderError:
-            pass
+            with suppress(ProviderError):
+                while (msg := await self.t.recv()) is not None:
+                    if "method" in msg:
+                        tid = (msg.get("params") or {}).get("threadId") if isinstance(msg.get("params"), dict) else None
+                        q = self._threads.get(tid) if tid else None
+                        if q is not None:
+                            q.put_nowait(msg)
+                        elif "id" in msg:  # a server request for no thread we run: refuse it
+                            await self._refuse(msg)
+                    elif "id" in msg:
+                        fut = self._pending.pop(msg["id"], None)
+                        if fut and not fut.done():
+                            fut.set_result(msg)
         finally:
             self.closed = True
             gone = ProviderError(
@@ -719,10 +715,8 @@ class CodexClient:
     async def reply(self, request: dict, result: Any = None, error: dict | None = None) -> None:
         body: dict[str, Any] = {"id": request["id"]}
         body.update({"error": error} if error is not None else {"result": result})
-        try:
+        with suppress(ProviderError):
             await self.t.send(body)
-        except ProviderError:
-            pass
 
     def subscribe(self, thread_id: str) -> asyncio.Queue:
         q: asyncio.Queue = asyncio.Queue()

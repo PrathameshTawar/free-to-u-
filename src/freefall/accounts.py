@@ -26,6 +26,7 @@ import os
 import signal
 import subprocess
 import threading
+from contextlib import suppress
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable
@@ -151,10 +152,8 @@ def run_status(argv: list[str], env: dict[str, str], cwd: str, timeout: float = 
                 p.kill()
         except OSError:
             p.kill()
-        try:
+        with suppress(subprocess.TimeoutExpired):
             p.communicate(timeout=1)
-        except subprocess.TimeoutExpired:
-            pass
         return None
     return p.returncode, out[:LIMIT].decode("utf-8", "replace")
 

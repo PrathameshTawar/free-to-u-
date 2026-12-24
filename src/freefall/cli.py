@@ -12,6 +12,7 @@ import socket
 import sys
 import textwrap
 import time
+from contextlib import suppress
 from pathlib import Path
 from typing import Any, TextIO
 
@@ -910,7 +911,7 @@ async def _run_async(args, cfg: Config) -> int:
     from .capture.ring import FrameRing
     from .clock import SessionClock
     from .decide import get_decider
-    from .providers import get_provider
+    from .providers import get_planner_provider
     from .providers._http import aclose_all
     from .safety import KillSwitch, SafetyGate, terminal_confirm
     from .tasks import TaskStore
@@ -923,7 +924,7 @@ async def _run_async(args, cfg: Config) -> int:
     mode = "LIVE" if live else "dry-run (nothing is injected)"
     out(f"freefall {__version__} | mode={mode} | session {tele.session_id}")
 
-    provider = get_provider(cfg.provider, cfg)
+    provider = get_planner_provider(cfg.provider, cfg)
     for note in cfg.kept_local:
         out(f"note: {note}")
     decider_spec = cfg.decider
@@ -1806,11 +1807,9 @@ def exit_with_app(stdin=None) -> None:
     stream = stdin or sys.stdin.buffer
 
     def watch():
-        try:
+        with suppress(OSError, ValueError):
             while stream.read(4096):
                 pass
-        except (OSError, ValueError):
-            pass
         os.kill(os.getpid(), signal.SIGTERM)
 
     threading.Thread(target=watch, name="exit-with-app", daemon=True).start()

@@ -22,6 +22,7 @@ from ..act.events import HeldState, OSEvent
 from ..act.executor import ExecResult, type_refusal
 from ..act.focus import FrontApp, bring_to_front
 from ..act.mapping import Mapping
+from ..budget import SpendTracker, estimate_turn_cost
 from ..clock import ActionTiming, SessionClock
 from .. import draw
 from ..commands import (
@@ -42,6 +43,7 @@ from ..commands import (
 )
 from ..decide import base as dq
 from ..decide.base import Decider
+from ..elements import PROMPT_ELEMENTS
 from ..open_links import SCHEME
 from ..providers.base import Message, Provider, ProviderError, blip_delay, next_step, unreadable_reply
 from ..redact import error_text
@@ -356,19 +358,31 @@ def _mono_to_session(clock: SessionClock, mono: float | None) -> float | None:
 
 
 class FrameSource(Protocol):
-    def latest(self, n: int = 1) -> list[Frame]: ...
-    def newest(self) -> Frame | None: ...
-    async def wait_first(self, timeout: float = 5) -> Frame | None: ...
-    async def wait_change_after(self, t: float, timeout: float, client_t: float | None = None) -> Frame | None: ...
-    async def wait_for(self, predicate, timeout: float, poll: float | None = None) -> Frame | None: ...
+    def latest(self, n: int = 1) -> list[Frame]:
+        pass
+
+    def newest(self) -> Frame | None:
+        pass
+
+    async def wait_first(self, timeout: float = 5) -> Frame | None:
+        pass
+
+    async def wait_change_after(self, t: float, timeout: float, client_t: float | None = None) -> Frame | None:
+        pass
+
+    async def wait_for(self, predicate, timeout: float, poll: float | None = None) -> Frame | None:
+        pass
 
 
 class CommandSink(Protocol):
     held: HeldState
     killswitch: KillSwitch
 
-    async def execute(self, cmd: Command, frame: Frame | None) -> ExecResult: ...
-    def release_all(self) -> list[OSEvent]: ...
+    async def execute(self, cmd: Command, frame: Frame | None) -> ExecResult:
+        pass
+
+    def release_all(self) -> list[OSEvent]:
+        pass
 
 
 class Brain:
@@ -404,6 +418,9 @@ class Brain:
         frame_ready: Callable[[Frame], bool] | None = None,
     ):
         self.provider = provider
+        data_dir = getattr(config, "data_dir", "") if config is not None else ""
+        budget = float(getattr(config, "daily_budget_usd", 0.0) or 0.0) if config is not None else 0.0
+        self._spend = SpendTracker(data_dir, budget) if data_dir and budget > 0 else None
         # (reason, brain time the hold was reported) while the client holds
         # screen frames, else None (server/session.py). No turn plans on, and
         # no done is judged from, a frame that arrived before the hold.
@@ -1245,6 +1262,8 @@ class Brain:
             self._log("refocus", line=cmd.verb, result="adopted")
         elif front != target and front != answered_in:
             return self._refuse_keys(cmd, "other_app_in_front")
+        if target is None:
+            return self._refuse_keys(cmd, "other_app_in_front")
         how = await asyncio.to_thread(bring_to_front, self.front_app, target)
         self._log("refocus", line=cmd.verb, result="ok" if how else "not_in_front", via=how)
         if not how:
@@ -1316,7 +1335,7 @@ class Brain:
         cmd: Command,
         timing: ActionTiming,
         frame: Frame,
-        assessment: asyncio.Task | None = None,
+        assessment: asyncio.Future | None = None,
         plan: dict | None = None,
     ) -> None:
         """Gate and run one line. `plan` is the `_plan(cmd)` the caller made
@@ -1772,8 +1791,8 @@ class Brain:
             hints=self.hints,
             dry_run=self.cfg.dry_run,
             space=self.space,
-            elements=table.lines(self.space) if table else None,
-            elements_truncated=bool(table and table.truncated),
+            elements=table.lines(self.space, limit=PROMPT_ELEMENTS, query=self.task) if table else None,
+            elements_truncated=bool(table and (table.truncated or len(table) > PROMPT_ELEMENTS)),
             guide=self.cfg.guide,
             app_notes=self.app_notes.for_app(self.notes_app()) if self.app_notes else None,
         )
@@ -1840,6 +1859,8 @@ class Brain:
         replan = self.cfg.replan_check if self.cfg.replan_check is not None else not self.cfg.dry_run
         if replan and not self.cfg.guide:
             replan_task = asyncio.create_task(self._replan_watch(request_t))
+        if self._spend is not None:
+            self._spend.check()
         stream = self.provider.stream(messages, images=images, max_tokens=self.cfg.max_tokens)
         line_start: float | None = None
         stopped = False
@@ -1968,6 +1989,15 @@ class Brain:
             stopped = True  # close the model stream below
             raise
         finally:
+            if self._spend is not None and text_parts:
+                self._spend.record(
+                    estimate_turn_cost(
+                        getattr(self.provider, "name", ""),
+                        len(prompt) + len(context),
+                        sum(len(t) for t in text_parts),
+                        len(images),
+                    )
+                )
             if replan_task:
                 replan_task.cancel()
             aclose = getattr(stream, "aclose", None)
@@ -2424,7 +2454,7 @@ class Brain:
                     turn_task.cancel()
                     await asyncio.gather(turn_task, return_exceptions=True)
                     raise
-                if p is not None and p >= self.cfg.early_done_threshold:
+                if p is not None and self.cfg.early_done_threshold is not None and p >= self.cfg.early_done_threshold:
                     turn_task.cancel()
                     await asyncio.gather(turn_task, return_exceptions=True)
                     self._hold = None
@@ -2433,7 +2463,8 @@ class Brain:
                     result.summary = f"verified complete by step_done (p={p:.2f}) without another planner turn"
                     turn -= 1  # that planner turn was abandoned before it acted
                     break
-                self._hold.set()
+                if self._hold is not None:
+                    self._hold.set()
                 self._hold = None
             try:
                 n, stopped = await turn_task
@@ -2484,7 +2515,8 @@ class Brain:
                         f"stopped ({error_text(exc, limit=200)}). Try again, or pick another model."
                     )
                 if self._model_failed:
-                    result.failed_model = str(getattr(self.provider, "name", "") or "the model")[:80]
+                    name = getattr(self.provider, "name", "")
+                    result.failed_model = (name if isinstance(name, str) and name else "the model")[:80]
                 break
             reread = blip_retried = False
             result.commands += n

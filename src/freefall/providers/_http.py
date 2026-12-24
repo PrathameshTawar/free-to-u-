@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+from contextlib import suppress
 from typing import Any, AsyncIterator
 
 import httpx
@@ -74,7 +75,7 @@ def _safe_error_text(body: bytes, limit: int = 400) -> str:
     """Error message only, with credentials scrubbed. Drops account ids and
     other echoed fields; keeps the error code when the body has one."""
     text = body.decode("utf-8", "replace")
-    try:
+    with suppress(ValueError, AttributeError):
         data = json.loads(text)
         err = data.get("error", data) if isinstance(data, dict) else data
         if isinstance(err, list) and err and isinstance(err[0], dict):
@@ -88,8 +89,6 @@ def _safe_error_text(body: bytes, limit: int = 400) -> str:
                 text = f"{text} ({code})"
         else:
             text = str(err)
-    except (ValueError, AttributeError):
-        pass
     # Scrub before cutting, so a key is never left half-visible at the limit.
     return redact_provider_text(text)[:limit]
 

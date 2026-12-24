@@ -26,6 +26,7 @@ import math
 import re
 import time
 import wave
+from collections.abc import Sequence
 from typing import Protocol
 
 import httpx
@@ -102,7 +103,8 @@ def missing_key(stt: object) -> bool:
 class STT(Protocol):
     name: str
 
-    async def transcribe(self, pcm: bytes, rate: int) -> str: ...
+    async def transcribe(self, pcm: bytes, rate: int) -> str:
+        pass
 
 
 def pcm_to_wav(pcm: bytes, rate: int) -> bytes:
@@ -120,14 +122,50 @@ def pcm_to_wav(pcm: bytes, rate: int) -> bytes:
 KEYLESS_VENDORS = {"openai-compatible"}
 
 
+MAX_CUSTOM_WORDS = 50
+MAX_CUSTOM_PROMPT_CHARS = 500
+
+
+def _clean_custom_words(words: Sequence[str] | None) -> list[str]:
+    if not words:
+        return []
+    out: list[str] = []
+    seen: set[str] = set()
+    for raw in words:
+        w = " ".join(str(raw).split())
+        if not w or w.lower() in seen:
+            continue
+        seen.add(w.lower())
+        out.append(w)
+        if len(out) >= MAX_CUSTOM_WORDS:
+            break
+    return out
+
+
+def _custom_words_prompt(words: Sequence[str]) -> str:
+    if not words:
+        return ""
+    joined = ", ".join(words)
+    return joined[:MAX_CUSTOM_PROMPT_CHARS]
+
+
 class OpenAITranscription:
-    def __init__(self, model: str, api_key: str | None, base_url: str, vendor: str = "openai", language: str = ""):
+    def __init__(
+        self,
+        model: str,
+        api_key: str | None,
+        base_url: str,
+        vendor: str = "openai",
+        language: str = "",
+        custom_words: Sequence[str] = (),
+    ):
         self.model = model
         self.vendor = vendor
         self.name = f"{vendor}:{model}"
         self._key = api_key
         self.base_url = base_url
         self.language = normalize_language(language)
+        self.custom_words = _clean_custom_words(custom_words)
         self.last_ms = 0.0
         self.last_request: dict[str, str] = {}  # form fields of the last call (tests, logs); never the key
 
@@ -135,6 +173,8 @@ class OpenAITranscription:
         data = {"model": self.model, "response_format": "json"}
         if self.language:
             data["language"] = self.language
+        if self.custom_words:
+            data["prompt"] = _custom_words_prompt(self.custom_words)
         return data
 
     @property
@@ -163,19 +203,28 @@ class OpenAITranscription:
 class GeminiTranscription:
     _PROMPT = "Transcribe this audio verbatim. Return only the spoken words, or an empty string if there is no speech."
 
-    def __init__(self, model: str, api_key: str | None, base_url: str, language: str = ""):
+    def __init__(
+        self,
+        model: str,
+        api_key: str | None,
+        base_url: str,
+        language: str = "",
+        custom_words: Sequence[str] = (),
+    ):
         self.model = (model or "gemini-3.5-flash-lite").removeprefix("models/")
         self.name = f"gemini:{self.model}"
         self._key = api_key
         self.base_url = base_url
         self.language = normalize_language(language)
+        self.custom_words = _clean_custom_words(custom_words)
         self.last_ms = 0.0
 
     @property
     def prompt(self) -> str:
-        if not self.language:
-            return self._PROMPT
-        return f"The speaker uses {language_name(self.language)}. " + self._PROMPT
+        prefix = f"The speaker uses {language_name(self.language)}. " if self.language else ""
+        if self.custom_words:
+            prefix += f"Pay special attention to these words and names: {_custom_words_prompt(self.custom_words)}. "
+        return prefix + self._PROMPT
 
     @property
     def key_missing(self) -> bool:
@@ -250,8 +299,15 @@ class LocalWhisper(OpenAITranscription):
     refused (never followed), proxy settings from the environment are ignored
     (a proxy would carry the audio off the Mac), and no key is sent."""
 
-    def __init__(self, model: str, base_url: str, language: str = "", timeout_s: float = 60.0):
-        super().__init__(model or LOCAL_DEFAULT_MODEL, None, loopback_url(base_url), LOCAL_VENDOR, language)
+    def __init__(
+        self,
+        model: str,
+        base_url: str,
+        language: str = "",
+        timeout_s: float = 60.0,
+        custom_words: Sequence[str] = (),
+    ):
+        super().__init__(model or LOCAL_DEFAULT_MODEL, None, loopback_url(base_url), LOCAL_VENDOR, language, custom_words)
         self.timeout_s = timeout_s
 
     @property
@@ -419,18 +475,19 @@ def voice_stays_local(config: Config) -> bool:
 def make_stt(spec: str, config: Config) -> STT:
     vendor, model = split_spec(spec)
     language = getattr(config, "stt_language", "")
+    custom_words = getattr(config, "stt_custom_words", ())
     if vendor == "fake":
         return FakeSTT(model)
     if vendor == "off":
         return OffSTT()
     if vendor == LOCAL_VENDOR:
-        return LocalWhisper(model, config.base_url_unchecked(LOCAL_VENDOR), language)
+        return LocalWhisper(model, config.base_url_unchecked(LOCAL_VENDOR), language, custom_words=custom_words)
     if vendor in {"openai", "groq", "openai-compatible"}:
-        return OpenAITranscription(model, config.api_key(vendor), config.base_url(vendor), vendor, language)
+        return OpenAITranscription(model, config.api_key(vendor), config.base_url(vendor), vendor, language, custom_words)
     if vendor == "deepseek":
         return DeepSeekTranscription(config.api_key("deepseek"), config.base_url("deepseek"))
     if is_local(spec):
         return LocalTranscription(spec, normalize_language(language))
     if vendor == "gemini":
-        return GeminiTranscription(model, config.api_key("gemini"), config.base_url("gemini"), language)
+        return GeminiTranscription(model, config.api_key("gemini"), config.base_url("gemini"), language, custom_words)
     raise ValueError(f"unknown STT {spec!r}")

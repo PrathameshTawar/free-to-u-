@@ -4,12 +4,24 @@ from __future__ import annotations
 
 import importlib
 import inspect
+from collections.abc import AsyncIterator, Callable, Sequence
 from typing import Any
 
 from ..config import Config, ConfigError, split_spec
 from .base import Frame, Message, Provider, ProviderError, StreamTiming, ToolSpec
 
-__all__ = ["get_provider", "VENDORS", "Provider", "Message", "Frame", "ToolSpec", "StreamTiming", "ProviderError"]
+__all__ = [
+    "FallbackProvider",
+    "get_planner_provider",
+    "get_provider",
+    "VENDORS",
+    "Provider",
+    "Message",
+    "Frame",
+    "ToolSpec",
+    "StreamTiming",
+    "ProviderError",
+]
 
 # vendor alias -> module name inside freefall.providers
 VENDORS: dict[str, str] = {
@@ -68,3 +80,61 @@ def get_provider(spec: str, config: Config | None = None) -> Provider:
         raise ConfigError(f"provider {vendor!r} is not available in this build ({exc.name})") from exc
     extra = {"vendor": vendor} if mod_name == "openai_compatible" else {}
     return instantiate(module, "Provider", model, config, **extra)
+
+
+class FallbackProvider:
+    """Wrap a primary provider with a secondary provider used if the primary
+    raises `ProviderError` before yielding any output (#137)."""
+
+    def __init__(self, primary: Provider, secondary: Provider):
+        self.primary = primary
+        self.secondary = secondary
+        self.name = getattr(primary, "name", str(primary))
+        self.supports_images: bool = getattr(primary, "supports_images", True)
+        self.supports_audio_in: bool = getattr(primary, "supports_audio_in", False)
+
+    def __getattr__(self, item: str) -> Any:
+        return getattr(self.primary, item)
+
+    async def warm(self) -> None:
+        warm = getattr(self.primary, "warm", None)
+        if callable(warm):
+            await warm()
+
+    async def stream(
+        self,
+        messages: list[Message],
+        *,
+        images: Sequence[Frame] = (),
+        tools: Sequence[ToolSpec] = (),
+        max_tokens: int = 800,
+    ) -> AsyncIterator[str]:
+        kwargs: dict[str, Any] = {"images": images, "max_tokens": max_tokens}
+        if tools:
+            kwargs["tools"] = tools
+        yielded = False
+        try:
+            async for delta in self.primary.stream(messages, **kwargs):
+                yielded = True
+                yield delta
+            return
+        except ProviderError:
+            if yielded:
+                raise
+        async for delta in self.secondary.stream(messages, **kwargs):
+            yield delta
+
+
+def get_planner_provider(
+    spec: str,
+    config: Config | None = None,
+    factory: Callable[[str, Config | None], Provider] = get_provider,
+) -> Provider:
+    """Return `factory(spec, config)`, wrapped with `config.fallback_provider`
+    when configured and different from `spec`."""
+    config = config or Config()
+    primary = factory(spec, config)
+    fb = getattr(config, "fallback_provider", "").strip()
+    if fb and fb != spec:
+        return FallbackProvider(primary, factory(fb, config))
+    return primary

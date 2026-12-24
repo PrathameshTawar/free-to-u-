@@ -5,7 +5,7 @@ import hmac
 import json
 import os
 import sys
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, suppress
 from pathlib import Path
 from typing import Literal
 
@@ -82,11 +82,9 @@ class Bridge:
         if sys.platform == "win32":
             conn = await self._open_windows(path)
         else:
-            try:
+            with suppress(FileNotFoundError, ConnectionRefusedError):
                 reader, writer = await asyncio.open_unix_connection(path, limit=16 << 20)
                 conn = reader, writer, None
-            except (FileNotFoundError, ConnectionRefusedError):
-                pass
         if conn is not None:
             reader, writer, token = conn
             request = dict(op=op, **args)

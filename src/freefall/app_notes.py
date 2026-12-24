@@ -14,7 +14,7 @@ import json
 import os
 import tempfile
 import time
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from pathlib import Path
 
 try:
@@ -218,10 +218,8 @@ class AppNotes:
             raise
 
     def _unlink(self) -> None:
-        try:
+        with suppress(FileNotFoundError):
             _while_shared(self.path.unlink)
-        except FileNotFoundError:
-            pass
 
     def add(self, app: str, line: str) -> tuple[str, list[str]]:
         """Append one note for `app`; returns the app's stored name (as first

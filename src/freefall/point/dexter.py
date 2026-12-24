@@ -24,6 +24,7 @@ import time
 import uuid
 from collections import deque
 from collections.abc import Awaitable, Callable
+from contextlib import suppress
 from dataclasses import dataclass, field
 from io import BytesIO
 from urllib.parse import urlsplit
@@ -123,10 +124,8 @@ async def probe(url: str, key: str | None = None, timeout: float = 3.0, connect:
             f"{url} answered but not as a dexter-server ({type(exc).__name__}: {str(exc)[:120]})"
         ) from exc
     finally:
-        try:
+        with suppress(Exception):
             await ws.close()
-        except Exception:
-            pass
     ms = (time.perf_counter() - t0) * 1000
     return f"model {cfg.model or 'unnamed'}, {cfg.control_hz} Hz, handshake {ms:.0f} ms"
 

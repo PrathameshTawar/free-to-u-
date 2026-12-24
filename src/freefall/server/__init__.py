@@ -18,6 +18,7 @@ import secrets
 import struct
 import sys
 import tempfile
+from contextlib import suppress
 from pathlib import Path
 
 from websockets.asyncio.server import serve as listen
@@ -132,52 +133,51 @@ class Hub:
             return
         s = Session(self.cfg, ws, task_ids=self.task_ids)
         try:
-            async with asyncio.timeout(10):
-                raw = await ws.recv()
-            if not isinstance(raw, str):
-                raise ValueError
-            first = json.loads(raw)
-            if not isinstance(first["data"], dict):
-                raise ValueError
-            if first["type"] != "session.create":
-                raise ValueError
-            proof = self.owner_proof(first["data"])  # pops the owner fields before anything sees the data
-            if proof is None and self.owner_only:
-                # The app's brain: another local process or user gets no
-                # session, so no planning on the user's keys and no notes.
-                await ws.close(1008, "this brain serves only the app that started it")
-                return
-            s.owner = proof is not None
-            s.owner_proof = proof
-            await s.create(first["data"])
-            self.sessions.add(s)
-            async for msg in ws:
-                try:
-                    await s.receive(msg)
-                except DryRunOnly as exc:
-                    await s.emit("error", code="dry_run_only", message=str(exc))
-                except MissingKey as exc:
-                    await s.emit("error", code="missing_key", message=str(exc))
-                except (
-                    ValueError,
-                    TypeError,
-                    KeyError,
-                    AttributeError,
-                    RecursionError,
-                    OverflowError,
-                    SyntaxError,
-                    struct.error,
-                    OSError,
-                ):
-                    await s.emit(
-                        "error",
-                        code="bad_event",
-                        message="Invalid event or busy session",
-                    )
+            with suppress(ConnectionClosed):
+                async with asyncio.timeout(10):
+                    raw = await ws.recv()
+                if not isinstance(raw, str):
+                    raise ValueError
+                first = json.loads(raw)
+                if not isinstance(first["data"], dict):
+                    raise ValueError
+                if first["type"] != "session.create":
+                    raise ValueError
+                proof = self.owner_proof(first["data"])  # pops the owner fields before anything sees the data
+                if proof is None and self.owner_only:
+                    # The app's brain: another local process or user gets no
+                    # session, so no planning on the user's keys and no notes.
+                    await ws.close(1008, "this brain serves only the app that started it")
+                    return
+                s.owner = proof is not None
+                s.owner_proof = proof
+                await s.create(first["data"])
+                self.sessions.add(s)
+                async for msg in ws:
+                    try:
+                        await s.receive(msg)
+                    except DryRunOnly as exc:
+                        await s.emit("error", code="dry_run_only", message=str(exc))
+                    except MissingKey as exc:
+                        await s.emit("error", code="missing_key", message=str(exc))
+                    except (
+                        ValueError,
+                        TypeError,
+                        KeyError,
+                        AttributeError,
+                        RecursionError,
+                        OverflowError,
+                        SyntaxError,
+                        struct.error,
+                        OSError,
+                    ):
+                        await s.emit(
+                            "error",
+                            code="bad_event",
+                            message="Invalid event or busy session",
+                        )
         except (ValueError, TypeError, KeyError, IndexError, RecursionError, TimeoutError):
             await ws.close(1008, "invalid session.create or missing consent")
-        except ConnectionClosed:
-            pass
         finally:
             self.sessions.discard(s)
             await s.close()

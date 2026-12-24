@@ -6,6 +6,7 @@ so the agent keeps working from pixels when AX is unavailable.
 
 from __future__ import annotations
 
+from contextlib import suppress
 from dataclasses import dataclass
 
 
@@ -48,7 +49,7 @@ def _describe(AS, elem) -> AXElement:
             setattr(out, field, str(v))
     pos = _attr(AS, elem, "AXPosition")
     size = _attr(AS, elem, "AXSize")
-    try:
+    with suppress(Exception):
         if pos is not None:
             ok, p = AS.AXValueGetValue(pos, AS.kAXValueCGPointType, None)
             if ok:
@@ -57,8 +58,6 @@ def _describe(AS, elem) -> AXElement:
             ok, s = AS.AXValueGetValue(size, AS.kAXValueCGSizeType, None)
             if ok:
                 out.w, out.h = float(s.width), float(s.height)
-    except Exception:
-        pass
     return out
 
 

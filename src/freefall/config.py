@@ -186,6 +186,9 @@ DRIVE_MAX_TURNS = 10
 @dataclass
 class Config:
     provider: str = "openrouter:anthropic/claude-haiku-5.5"  # model_picks.json best overall
+    # Optional secondary planner provider used when `provider` fails or rate-limits
+    # before streaming commands (#137).
+    fallback_provider: str = ""
     decider: str = "openai:gpt-6-luna"
     dry_run: bool = True
 
@@ -206,6 +209,8 @@ class Config:
     max_turns: int = 0
     max_seconds: float = 120.0
     max_tokens: int = 600
+    # Optional daily spend cap in USD for cloud planner calls (#152). 0 = uncapped.
+    daily_budget_usd: float = 0.0
     frames_per_turn: int = 1
     app_response_timeout_s: float = 1.5
     coordinate_space: str = "auto"  # how the planner writes X Y: auto (per provider) | pixels | norm1000
@@ -256,6 +261,8 @@ class Config:
     # Spoken language as an ISO 639-1 code ("es", "fr", "pt-BR" -> "pt"); ""
     # = detect. Sent to the transcription call and named in the planner prompt.
     stt_language: str = ""
+    # Custom vocabulary (names, products, jargon) passed as a recognition hint.
+    stt_custom_words: list[str] = field(default_factory=list)
     partial_every_s: float = 1.0
     # Start transcribing in the pause before push to talk is released (or the
     # VAD closes an utterance), so the transcript is ready sooner

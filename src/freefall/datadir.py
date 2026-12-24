@@ -17,6 +17,7 @@ import sqlite3
 import stat
 import sys
 import tempfile
+from contextlib import suppress
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -88,10 +89,8 @@ def _writable(folder: Path) -> str:
     except OSError as exc:
         return f"not writable ({exc.strerror or type(exc).__name__})"
     os.close(fd)
-    try:
+    with suppress(OSError):
         Path(name).unlink()
-    except OSError:
-        pass
     return "writable"
 
 

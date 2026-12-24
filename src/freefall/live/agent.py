@@ -19,6 +19,7 @@ import json
 import re
 import sys
 import time
+from contextlib import suppress
 from dataclasses import dataclass, field
 from io import BytesIO
 from typing import Any
@@ -347,10 +348,8 @@ class LiveAgent:
 
     def feed_audio(self, pcm: bytes) -> None:
         """Client mic PCM16 24 kHz. Never blocks the receive loop."""
-        try:
+        with suppress(asyncio.QueueFull):
             self.audio_q.put_nowait(pcm)
-        except asyncio.QueueFull:
-            pass
 
     # ------------------------------------------------------------------- pumps
     async def _audio(self) -> None:

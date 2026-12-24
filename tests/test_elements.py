@@ -505,3 +505,24 @@ def test_duplicate_numbers_reject_even_when_the_first_is_offscreen():
     with pytest.raises(ValueError):
         table(onscreen, offscreen_first)
     assert sorted(table(onscreen).elements) == [1]
+
+
+def test_rank_elements_prioritizes_request_matches_and_top_layers():
+    t = table(
+        FIELD,
+        SEARCH,
+        SEND,
+        dict(RESULT, n=4, layer="dialog"),
+    )
+    # Matching request + top-layer dialog stay in the trimmed list; unrelated items are trimmed.
+    lines = t.lines(limit=2, query="Click the Send button")
+    assert len(lines) == 2
+    assert lines[0].startswith("#4 ")  # dialog layer stays on top
+    assert lines[1].startswith("#3 ")  # "Send" matches request
+
+    # Empty or stopword-only queries preserve original table order.
+    assert [l.split()[0] for l in t.lines(limit=3, query="")] == ["#1", "#2", "#3"]
+    assert [l.split()[0] for l in t.lines(limit=3, query="the")] == ["#1", "#2", "#3"]
+
+    # Full table still resolves trimmed-out element ids.
+    assert parse_line("press #2", elements=t).verb == "el_press"
