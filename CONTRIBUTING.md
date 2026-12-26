@@ -64,6 +64,9 @@ changes, so every change goes through the same steps:
 
 - **Read by the maintainer.** Every change is reviewed by the maintainer
   before it lands (`.github/CODEOWNERS`).
+- **Main branch protection.** Pull requests to `main` require at least one
+  approving review and passing CI. Maintainers must not bypass the review
+  requirement.
 - **Outside pull requests are ported, not merged as they are** (since 15
   December 2026; the first 16 were merged directly). When we take a change
   from an outside pull request, we write it into our own tree with its
