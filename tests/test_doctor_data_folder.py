@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 import os
 import stat
+from types import SimpleNamespace
 
 import pytest
 
@@ -66,10 +67,21 @@ def test_a_catalog_file_that_is_not_json_is_named(tmp_path):
 
 
 @pytest.mark.skipif(os.name == "nt", reason="POSIX mode bits")
-def test_a_folder_other_users_can_read_is_reported_as_shared(tmp_path):
+def test_a_folder_other_users_can_read_is_reported_as_shared(tmp_path, monkeypatch):
     shared = tmp_path / "data"
-    shared.mkdir(mode=0o755)
-    os.chmod(shared, 0o755)
+    shared.mkdir(mode=0o700)
+    original_stat = type(shared).stat
+
+    def report_mode(path, *args, **kwargs):
+        if path == shared:
+            return SimpleNamespace(
+                st_uid=os.getuid(),
+                st_mode=stat.S_IFDIR | 0o755,
+                st_size=0,
+            )
+        return original_stat(path, *args, **kwargs)
+
+    monkeypatch.setattr(type(shared), "stat", report_mode)
     text = joined(datadir.report(shared))
     assert "shared" in text and "other users can read it" in text
 

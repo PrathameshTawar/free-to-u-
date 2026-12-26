@@ -149,6 +149,7 @@ def test_deepseek_stream(mock, monkeypatch):
     )
     p = get_provider("deepseek:deepseek-flash", cfg_with(monkeypatch, DEEPSEEK_API_KEY="d"))
     assert p.name == "deepseek:deepseek-flash"
+    assert p.coordinate_space == "norm1000"
     assert collect(p) == ["click 1 2\n"]  # reasoning never reaches the command parser
     assert str(seen[0].url) == "https://api.deepseek.com/chat/completions"
     assert seen[0].headers["authorization"] == "Bearer d"

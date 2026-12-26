@@ -20,7 +20,6 @@ class _FailingProvider:
             yield Delta(text='say "partial"\n', offset=0)
             raise ProviderError("connection dropped mid-stream")
         raise ProviderError("rate limited (429)")
-        yield  # pragma: no cover
 
 
 class _OkProvider:
